@@ -1,0 +1,32 @@
+-- ═══════════════════════════════════════════════════════════════
+-- QUANTARA — Development Seed Data
+-- Migration: 00004_seed_data
+-- ═══════════════════════════════════════════════════════════════
+-- ⚠️ DEMO DATA ONLY — Do not use in production
+-- Run this after the initial schema and RLS migrations.
+-- Requires at least one authenticated user in Supabase Auth.
+-- ═══════════════════════════════════════════════════════════════
+
+-- NOTE: This seed data is designed to be run manually in the
+-- Supabase SQL Editor after creating a test user account.
+-- Replace 'YOUR_USER_ID' with the actual auth user UUID.
+
+-- Example (uncomment and replace with real user ID):
+--
+-- INSERT INTO profiles (id, full_name, avatar_url)
+-- VALUES ('YOUR_USER_ID', 'Priya Sharma', NULL);
+--
+-- INSERT INTO companies (id, name, slug, business_type, onboarding_completed)
+-- VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'Acme Industries', 'acme-industries', 'retail', true);
+--
+-- INSERT INTO company_members (company_id, user_id, role)
+-- VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'YOUR_USER_ID', 'owner');
+--
+-- INSERT INTO datasets (company_id, name, source_type, status, row_count, quality_score, created_by)
+-- VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'Sales Dataset', 'csv', 'ready', 125430, 94.00, 'YOUR_USER_ID');
+--
+-- INSERT INTO datasets (company_id, name, source_type, status, row_count, quality_score, created_by)
+-- VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'Customer Profiles', 'csv', 'ready', 12481, 91.00, 'YOUR_USER_ID');
+--
+-- INSERT INTO datasets (company_id, name, source_type, status, row_count, quality_score, created_by)
+-- VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'Inventory Data', 'excel', 'ready', 8340, 78.00, 'YOUR_USER_ID');
