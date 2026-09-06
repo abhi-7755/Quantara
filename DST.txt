@@ -1,0 +1,306 @@
+================================================================================
+  QUANTARA — PROJECT STRUCTURE & USER FLOW
+================================================================================
+
+
+────────────────────────────────────────────────────────────────────────────────
+  APP ARCHITECTURE
+────────────────────────────────────────────────────────────────────────────────
+
+src/
+├── proxy.ts                    ← Route protection (auth guard)
+├── app/
+│   ├── layout.tsx              ← Root: wraps everything in AuthProvider + ThemeProvider
+│   ├── page.tsx                ← "/" → redirects to /dashboard
+│   │
+│   ├── (auth)/                 ← Unauthenticated pages (no sidebar)
+│   │   ├── login/page.tsx
+│   │   ├── signup/page.tsx
+│   │   └── onboarding/page.tsx
+│   │
+│   └── (app)/                  ← Authenticated pages (sidebar + header)
+│       ├── layout.tsx          ← Sidebar + Header shell
+│       ├── dashboard/page.tsx  ← Command Center (KPIs, signals, charts)
+│       ├── data/page.tsx       ← Data Center (upload + dataset cards)
+│       ├── datasets/page.tsx   ← Datasets table (paginated, filterable)
+│       ├── datasets/[datasetId]/page.tsx ← Single dataset detail
+│       ├── copilot/page.tsx    ← AI Copilot conversation list
+│       ├── copilot/[conversationId]/page.tsx ← Active chat
+│       ├── insights/page.tsx
+│       ├── alerts/page.tsx
+│       ├── reports/page.tsx
+│       ├── forecasts/page.tsx
+│       ├── what-if/page.tsx
+│       ├── data-quality/page.tsx
+│       ├── team/page.tsx
+│       └── settings/page.tsx
+│
+├── services/                   ← All Supabase + API calls
+│   ├── auth/         ← login, signup, logout, getProfile
+│   ├── companies/    ← createCompany, getUserCompanies, getMembers
+│   ├── datasets/     ← getDatasets, createDataset, updateStatus
+│   ├── conversations/← CRUD for conversations + messages
+│   ├── copilot/      ← sendInvestigationMessage, orchestrator
+│   ├── agent/        ← createAgentRun, updateAgentRunStatus
+│   ├── llm/          ← OpenAI / Anthropic / Google / Ollama providers
+│   └── tools/        ← Tool registry (calculate_metric, forecast, etc.)
+│
+├── contexts/
+│   └── auth-context.tsx  ← userId, currentCompany, currentRole, companies
+│
+├── lib/supabase/
+│   ├── client.ts     ← Browser client (frontend auth + RLS queries)
+│   ├── server.ts     ← Server client (API routes, SSR)
+│   ├── admin.ts      ← Service role client (bypasses RLS, server only)
+│   ├── middleware.ts  ← Session refresh helper
+│   └── config.ts     ← Env var config
+│
+└── types/
+    ├── database.ts   ← All DB types (Dataset, Company, Message, etc.)
+    └── copilot.ts    ← AI types (ToolDefinition, LLMMessage, etc.)
+
+
+────────────────────────────────────────────────────────────────────────────────
+  COMPLETE USER FLOW
+────────────────────────────────────────────────────────────────────────────────
+
+1. FIRST-TIME USER — Signup → Onboarding → Dashboard
+──────────────────────────────────────────────────────
+
+  /signup
+    → fills: Full Name, Email, Company Name, Password
+    → calls: services/auth → supabase.auth.signUp()
+    → DB trigger (00005_auth_triggers.sql) auto-creates profiles row
+    → redirects to /onboarding
+
+  /onboarding  (4 steps)
+    Step 1: Welcome screen
+    Step 2: Enter company name
+              → createCompany()
+              → inserts into companies + company_members (role: owner)
+    Step 3: Pick business type (saas / retail / ecommerce / manufacturing /
+                                financial_services / healthcare / other)
+    Step 4: Pick data source (CSV / Excel / PostgreSQL / MySQL / Google Sheets)
+              → completeOnboarding()
+              → updates companies.onboarding_completed = true
+    → redirects to /dashboard
+
+
+2. RETURNING USER — Login
+──────────────────────────
+
+  /login
+    → Email + Password → services/auth → supabase.auth.signInWithPassword()
+    → proxy.ts checks session on every request
+    → if authenticated + hits /login  → redirects to /dashboard
+    → if unauthenticated + hits /dashboard → redirects to /login
+
+
+3. UPLOAD DATA → UPDATE DASHBOARD
+───────────────────────────────────
+
+  /data  (Data Center)
+    → click "Add Data" → UploadModal opens
+    → select CSV / XLSX file
+    → POST /api/datasets/upload
+        → validates role (manager+)
+        → inserts dataset row (status: "uploading")
+        → uploads file to Supabase Storage:
+              company/{company_id}/datasets/{dataset_id}/filename.csv
+        → updates status → "processing"
+        → calls Python analytics service (localhost:8000/ingest)
+            → downloads file from Supabase Storage
+            → profiles columns, calculates quality score
+            → returns row_count, quality_score, columns[]
+        → updates dataset: status="ready", row_count, quality_score, schema
+        → inserts dataset_columns rows (column name, type, semantic type, etc.)
+    → dataset appears in list with "Ready" badge
+
+  /datasets  (table view — paginated, searchable, filterable by status)
+    → click any row → /datasets/[id]
+        → shows schema, column types, semantic types, quality metrics
+
+
+4. SEE DATA ON DASHBOARD
+──────────────────────────
+
+  /dashboard  (Command Center)
+  ┌─────────────────────────────────────────────────────────────────┐
+  │  Section                  │  Data Source                        │
+  ├─────────────────────────────────────────────────────────────────┤
+  │  KPI Strip                │  ⚠ mock data (mockMetrics)          │
+  │  AI Executive Brief       │  ⚠ mock data (mockExecutiveBrief)   │
+  │  Business Signals         │  ⚠ mock data (mockSignals)          │
+  │  Revenue Intelligence     │  ⚠ mock data (mockRevenueData)      │
+  │  Contribution Analysis    │  ⚠ mock data (mockContributions)    │
+  │  Recent Investigations    │  ⚠ mock data (mockInvestigations)   │
+  │  Data Health              │  ⚠ mock data (mockDataHealth)       │
+  └─────────────────────────────────────────────────────────────────┘
+
+  NOTE: The dashboard currently uses mock data from src/lib/mock-data.ts.
+        Real numbers only appear through the AI Copilot (see step 5).
+        To wire the dashboard to real data, replace mock imports with
+        actual Supabase / analytics service calls.
+
+
+5. QUERY DATA WITH AI COPILOT
+───────────────────────────────
+
+  /dashboard → "Ask Quantara" input box
+    → type a question
+    → creates a new conversation in DB
+    → redirects to /copilot/{conversationId}?q=...
+
+  /copilot/{conversationId}
+    → POST /api/copilot/message
+        → validates auth + company membership + role (manager+)
+        → calls sendInvestigationMessage()
+            → saves user message to DB (messages table)
+            → fetches context: datasets, company info, user role
+            → calls LLM provider (OpenAI / Anthropic / Google / Ollama)
+            → LLM uses tools in a loop (up to 5 rounds):
+                ┌──────────────────────────────────────────────────────┐
+                │  Tool                  │  What it does               │
+                ├──────────────────────────────────────────────────────┤
+                │  list_datasets         │  List all company datasets   │
+                │  get_dataset_schema    │  Get columns + types         │
+                │  get_data_quality      │  Quality score + status      │
+                │  calculate_metric      │  SUM / AVG / COUNT / MIN/MAX │
+                │  compare_periods       │  Period-over-period change   │
+                │  analyze_dimension     │  Revenue by region/product   │
+                │  detect_anomalies      │  Z-score anomaly detection   │
+                │  forecast_metric       │  Moving average forecast     │
+                │  run_what_if           │  % change simulation         │
+                └──────────────────────────────────────────────────────┘
+            → tools call Python analytics service for real calculations
+            → LLM generates final response with evidence + confidence
+            → saves assistant message to DB
+        → returns userMessage + assistantMessage to UI
+    → conversation title auto-generated from first question
+    → conversation saved to sidebar for future reference
+
+
+────────────────────────────────────────────────────────────────────────────────
+  ROLE PERMISSIONS
+────────────────────────────────────────────────────────────────────────────────
+
+  Role      Upload Data   Use Copilot   Create Insights   Manage Team
+  ────────  ───────────   ───────────   ───────────────   ───────────
+  owner         ✅            ✅              ✅               ✅
+  admin         ✅            ✅              ✅               ✅
+  manager       ✅            ✅              ✅               ❌
+  analyst       ❌            ✅              ✅               ❌
+  viewer        ❌            ❌              ❌               ❌
+
+
+────────────────────────────────────────────────────────────────────────────────
+  DATABASE TABLES (Supabase / PostgreSQL)
+────────────────────────────────────────────────────────────────────────────────
+
+  Table               Description
+  ──────────────────  ──────────────────────────────────────────────────────
+  profiles            User display info, linked to auth.users
+  companies           Multi-tenant company workspaces
+  company_members     Links users to companies with roles
+  datasets            Dataset metadata (name, status, row_count, quality)
+  dataset_columns     Column-level metadata (type, semantic type, stats)
+  conversations       AI Copilot conversation threads
+  messages            Individual messages (user / assistant / tool)
+  insights            AI-generated business insights
+  alerts              Proactive business alerts
+  reports             Executive and analytical reports
+  agent_runs          AI agent execution tracking (audit log)
+
+
+────────────────────────────────────────────────────────────────────────────────
+  MIGRATIONS (supabase/migrations/)
+────────────────────────────────────────────────────────────────────────────────
+
+  00001_initial_schema.sql     → Creates all tables + indexes + triggers
+  00002_rls_policies.sql       → Row Level Security (multi-tenant isolation)
+  00003_storage.sql            → Supabase Storage bucket + RLS policies
+  00004_seed_data.sql          → Dev seed data (manual, commented out)
+  00005_auth_triggers.sql      → Auto-creates profile on user signup
+  00006_fix_dataset_status.sql → Adds uploading/profiling/warning statuses
+
+
+────────────────────────────────────────────────────────────────────────────────
+  ANALYTICS SERVICE (Python / FastAPI)
+────────────────────────────────────────────────────────────────────────────────
+
+  Location:   analytics-service/
+  Run:        cd analytics-service && uvicorn main:app --port 8000
+  Port:       http://localhost:8000
+
+  Endpoints:
+    GET  /health                   → Health check
+    POST /ingest                   → Ingest + profile a dataset file
+    POST /profile/{dataset_id}     → Profile an uploaded file
+    GET  /preview                  → Preview first N rows of a dataset
+    POST /analytics/calculate      → Calculate aggregate metric
+    POST /analytics/compare        → Compare metric across two periods
+    POST /analytics/dimension      → Break down metric by dimension
+    POST /analytics/detect_anomalies → Z-score anomaly detection
+    POST /analytics/forecast       → Moving average forecast
+    POST /analytics/what_if        → What-if % change simulation
+
+
+────────────────────────────────────────────────────────────────────────────────
+  ENVIRONMENT VARIABLES (.env.local)
+────────────────────────────────────────────────────────────────────────────────
+
+  NEXT_PUBLIC_SUPABASE_URL        → Supabase project URL
+  NEXT_PUBLIC_SUPABASE_ANON_KEY   → Supabase anon key (safe for browser)
+  SUPABASE_SERVICE_ROLE_KEY       → Service role key (server only)
+  NEXT_PUBLIC_BASE_URL            → App base URL (default: http://localhost:3000)
+  LLM_PROVIDER                    → openai | anthropic | google | ollama
+  OPENAI_API_KEY                  → OpenAI API key
+  ANTHROPIC_API_KEY               → Anthropic API key
+  GOOGLE_AI_API_KEY               → Google AI API key
+  OLLAMA_BASE_URL                 → Ollama base URL (default: http://localhost:11434)
+  LLM_MODEL                       → Model override (e.g. gpt-4o, llama3.1)
+  ANALYTICS_SERVICE_URL           → Python service URL (default: http://localhost:8000)
+  ANALYTICS_SERVICE_SECRET        → Shared secret for service-to-service auth
+
+
+────────────────────────────────────────────────────────────────────────────────
+  LLM PROVIDERS SUPPORTED
+────────────────────────────────────────────────────────────────────────────────
+
+  Provider    Env Var               Default Model
+  ──────────  ────────────────────  ──────────────────────
+  OpenAI      OPENAI_API_KEY        gpt-4o
+  Anthropic   ANTHROPIC_API_KEY     claude-sonnet-4-20250514
+  Google      GOOGLE_AI_API_KEY     gemini-1.5-pro
+  Ollama      OLLAMA_BASE_URL       llama3.1  (local, free)
+
+
+────────────────────────────────────────────────────────────────────────────────
+  KEY NOTES
+────────────────────────────────────────────────────────────────────────────────
+
+  1. Dashboard shows mock data — real data only flows through the Copilot.
+     To show real KPIs on the dashboard, replace mock imports in
+     src/app/(app)/dashboard/page.tsx with Supabase / analytics API calls.
+
+  2. The AI Copilot requires role manager or above to use.
+     Viewers and analysts cannot access the Copilot chat.
+
+  3. Dataset uploads require role manager or above.
+
+  4. All database access is protected by Row Level Security (RLS).
+     Company A can never read Company B's data.
+
+  5. The Python analytics service must be running for:
+     - Dataset ingestion / profiling after upload
+     - calculate_metric, compare_periods, analyze_dimension tools
+     - detect_anomalies, forecast_metric, run_what_if tools
+     Without it, uploads still work but stay in "ready" status
+     with no column metadata or quality score.
+
+  6. proxy.ts (Next.js 16 convention) handles all route protection.
+     Protected routes: /dashboard, /copilot, /insights, /alerts,
+     /forecasts, /what-if, /data, /datasets, /data-quality,
+     /reports, /team, /settings
+
+================================================================================

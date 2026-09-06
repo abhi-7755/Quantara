@@ -9,7 +9,7 @@
  */
 
 import { createClient } from "@/lib/supabase/client";
-import type { Company, CompanyWithMembership, CompanyMember, BusinessType, CompanyRole } from "@/types/database";
+import type { Company, CompanyWithMembership, BusinessType, CompanyRole } from "@/types/database";
 
 // ── Slug Generation ──
 
@@ -120,7 +120,16 @@ export async function getUserCompanies(): Promise<CompanyWithMembership[]> {
   }
 
   // Transform to CompanyWithMembership[]
-  return data.map((member: any) => ({
+  type MemberRow = {
+    id: string;
+    company_id: string;
+    user_id: string;
+    role: CompanyRole;
+    created_at: string;
+    companies: Company;
+  };
+
+  return (data as MemberRow[]).map((member) => ({
     ...member.companies,
     company_members: [{
       id: member.id,

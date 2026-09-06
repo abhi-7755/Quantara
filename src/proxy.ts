@@ -1,5 +1,5 @@
 /**
- * Quantara Middleware
+ * Quantara Proxy
  *
  * - Refreshes Supabase auth session on every request
  * - Protects authenticated routes
@@ -36,7 +36,7 @@ const authRoutes = [
 // API routes that should be excluded from this middleware
 const excludedRoutes = ["/api", "/_next", "/favicon.ico"];
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Skip excluded routes
@@ -44,22 +44,46 @@ export async function middleware(request: NextRequest) {
     return;
   }
 
-  const { supabaseResponse, user } = await updateSession(request);
+  const { supabaseResponse, user, hasCompany } = await updateSession(request);
 
   const isProtected = protectedRoutes.some((route) => pathname.startsWith(route));
   const isAuth = authRoutes.some((route) => pathname.startsWith(route));
 
-  // Redirect unauthenticated users to login
-  if (isProtected && !user) {
+  // Not authenticated: protect onboarding and app routes
+  if (!user) {
+    if (isProtected || pathname === "/onboarding") {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      return Response.redirect(url);
+    }
+    return supabaseResponse;
+  }
+
+  // Authenticated: redirect from auth pages based on company status
+  if (isAuth) {
+    if (pathname === "/onboarding") {
+      if (hasCompany) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/dashboard";
+        return Response.redirect(url);
+      }
+      return supabaseResponse;
+    }
+
     const url = request.nextUrl.clone();
-    url.pathname = "/login";
+    url.pathname = hasCompany ? "/dashboard" : "/onboarding";
     return Response.redirect(url);
   }
 
-  // Redirect authenticated users away from auth pages (but not onboarding)
-  if (isAuth && user && pathname !== "/onboarding") {
+  // Authenticated user accessing protected app route
+  if (isProtected) {
+    return supabaseResponse;
+  }
+
+  // Authenticated user without a company: force onboarding
+  if (!hasCompany && pathname !== "/onboarding") {
     const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
+    url.pathname = "/onboarding";
     return Response.redirect(url);
   }
 

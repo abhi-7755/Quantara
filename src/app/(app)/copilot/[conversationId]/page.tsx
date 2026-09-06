@@ -9,7 +9,6 @@ import {
   type Message,
   type Conversation,
 } from "@/services/conversations";
-import { sendInvestigationMessage } from "@/services/copilot";
 import { MessageList } from "@/components/copilot/message-list";
 import { MessageComposer } from "@/components/copilot/message-composer";
 import { InvestigationErrorState } from "@/components/copilot/empty-states";
@@ -60,15 +59,6 @@ export default function ConversationPage() {
     loadConversation();
   }, [loadConversation]);
 
-  // Handle initial question from URL
-  useEffect(() => {
-    if (initialQuestion && !loading && messages.length === 0 && !sending && currentCompany && userId) {
-      handleSend(initialQuestion);
-      // Remove the query param
-      router.replace(`/copilot/${conversationId}`, { scroll: false });
-    }
-  }, [initialQuestion, loading, messages.length, sending, currentCompany, userId]);
-
   // Send message
   const handleSend = useCallback(
     async (message: string) => {
@@ -89,14 +79,15 @@ export default function ConversationPage() {
       setMessages((prev) => [...prev, tempUserMsg]);
 
       try {
-        const result = await sendInvestigationMessage({
-          companyId: currentCompany.id,
-          userId,
-          conversationId,
-          message,
+        const res = await fetch("/api/copilot/message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversationId, message }),
         });
 
-        if (result.success && result.userMessage && result.assistantMessage) {
+        const result = await res.json();
+
+        if (res.ok && result.success && result.userMessage && result.assistantMessage) {
           // Replace temp message with real ones
           setMessages((prev) => {
             const withoutTemp = prev.filter((m) => m.id !== tempUserMsg.id);
@@ -121,6 +112,15 @@ export default function ConversationPage() {
     },
     [currentCompany, userId, conversationId, sending]
   );
+
+  // Handle initial question from URL (must be declared after handleSend)
+  useEffect(() => {
+    if (initialQuestion && !loading && messages.length === 0 && !sending && currentCompany && userId) {
+      handleSend(initialQuestion);
+      // Remove the query param
+      router.replace(`/copilot/${conversationId}`, { scroll: false });
+    }
+  }, [initialQuestion, loading, messages.length, sending, currentCompany, userId, handleSend, router, conversationId]);
 
   // Unauthorized state
   if (unauthorized) {

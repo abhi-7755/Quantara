@@ -15,6 +15,9 @@ dist/
 .env.development.local
 .env.test.local
 .env.production.local
+.env.*.local
+analytics-service/.env
+analytics-service/.env.local
 
 # Debug
 npm-debug.log*

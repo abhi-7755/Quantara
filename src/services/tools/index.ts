@@ -13,6 +13,19 @@ import type {
   ToolInput,
   ToolResult,
 } from "@/types/copilot";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+/**
+ * Execution context for tools.
+ * `supabase` must be provided when running server-side (API routes):
+ * the browser client has no session there and RLS would reject every query.
+ */
+export type ToolContext = {
+  companyId: string;
+  userId: string;
+  role: string;
+  supabase?: SupabaseClient;
+};
 
 // ── Tool Definitions ──
 
@@ -113,6 +126,8 @@ export async function executeTool(
     companyId: string;
     userId: string;
     role: string;
+    /** Server Supabase client — REQUIRED on the server, optional in the browser. */
+    supabase?: SupabaseClient;
   }
 ): Promise<ToolResult> {
   const definition = toolRegistry[toolName];
@@ -152,6 +167,12 @@ export async function executeTool(
       return executeComparePeriods(input, context);
     case "analyze_dimension":
       return executeAnalyzeDimension(input, context);
+    case "detect_anomalies":
+      return executeDetectAnomalies(input, context);
+    case "forecast_metric":
+      return executeForecastMetric(input, context);
+    case "run_what_if":
+      return executeRunWhatIf(input, context);
     default:
       return {
         success: false,
@@ -166,10 +187,9 @@ export async function executeTool(
 // ── Implemented Tools ──
 
 async function executeListDatasets(
-  context: { companyId: string }
+  context: ToolContext
 ): Promise<ToolResult> {
-  const { createClient } = await import("@/lib/supabase/client");
-  const supabase = createClient();
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
 
   const { data, error } = await supabase
     .from("datasets")
@@ -199,10 +219,9 @@ async function executeListDatasets(
 
 async function executeGetDatasetSchema(
   input: ToolInput,
-  context: { companyId: string }
+  context: ToolContext
 ): Promise<ToolResult> {
-  const { createClient } = await import("@/lib/supabase/client");
-  const supabase = createClient();
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
   const datasetId = input.datasetId as string;
 
   // Verify dataset belongs to company
@@ -247,10 +266,9 @@ async function executeGetDatasetSchema(
 
 async function executeGetDataQuality(
   input: ToolInput,
-  context: { companyId: string }
+  context: ToolContext
 ): Promise<ToolResult> {
-  const { createClient } = await import("@/lib/supabase/client");
-  const supabase = createClient();
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
   const datasetId = input.datasetId as string;
 
   const { data: dataset, error } = await supabase
@@ -289,7 +307,7 @@ async function executeGetDataQuality(
 
 async function executeCalculateMetric(
   input: ToolInput,
-  context: { companyId: string; userId: string; role: string }
+  context: ToolContext
 ): Promise<ToolResult> {
   const datasetId = input.datasetId as string;
   const column = input.column as string;
@@ -315,8 +333,7 @@ async function executeCalculateMetric(
   }
 
   // Verify dataset belongs to company
-  const { createClient } = await import("@/lib/supabase/client");
-  const supabase = createClient();
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
   const { data: dataset, error: dsError } = await supabase
     .from("datasets")
     .select("id, name, company_id, storage_path")
@@ -356,7 +373,7 @@ async function executeCalculateMetric(
 
     const result = await response.json();
     return result;
-  } catch (err) {
+  } catch {
     return { success: false, error: { code: "SERVICE_ERROR", message: "Analytics service unavailable." } };
   }
 }
@@ -365,11 +382,10 @@ async function executeCalculateMetricFallback(
   dataset: { id: string; name: string; storage_path: string | null },
   column: string,
   metric: string,
-  context: { companyId: string }
+  context: ToolContext
 ): Promise<ToolResult> {
   // If no analytics service, return what we know from dataset metadata
-  const { createClient } = await import("@/lib/supabase/client");
-  const supabase = createClient();
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
 
   const { data: columns } = await supabase
     .from("dataset_columns")
@@ -403,7 +419,7 @@ async function executeCalculateMetricFallback(
 
 async function executeComparePeriods(
   input: ToolInput,
-  context: { companyId: string; userId: string; role: string }
+  context: ToolContext
 ): Promise<ToolResult> {
   const datasetId = input.datasetId as string;
   const column = input.column as string;
@@ -420,8 +436,7 @@ async function executeComparePeriods(
   }
 
   // Verify dataset
-  const { createClient } = await import("@/lib/supabase/client");
-  const supabase = createClient();
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
   const { data: dataset, error: dsError } = await supabase
     .from("datasets")
     .select("id, name, company_id")
@@ -460,7 +475,7 @@ async function executeComparePeriods(
 
     const result = await response.json();
     return result;
-  } catch (err) {
+  } catch {
     return { success: false, error: { code: "SERVICE_ERROR", message: "Analytics service unavailable." } };
   }
 }
@@ -469,7 +484,7 @@ async function executeComparePeriods(
 
 async function executeAnalyzeDimension(
   input: ToolInput,
-  context: { companyId: string; userId: string; role: string }
+  context: ToolContext
 ): Promise<ToolResult> {
   const datasetId = input.datasetId as string;
   const metricColumn = input.metricColumn as string;
@@ -488,8 +503,7 @@ async function executeAnalyzeDimension(
   }
 
   // Verify dataset
-  const { createClient } = await import("@/lib/supabase/client");
-  const supabase = createClient();
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
   const { data: dataset, error: dsError } = await supabase
     .from("datasets")
     .select("id, name, company_id")
@@ -528,7 +542,201 @@ async function executeAnalyzeDimension(
 
     const result = await response.json();
     return result;
-  } catch (err) {
+  } catch {
+    return { success: false, error: { code: "SERVICE_ERROR", message: "Analytics service unavailable." } };
+  }
+}
+
+// ── Detect Anomalies ──
+
+async function executeDetectAnomalies(
+  input: ToolInput,
+  context: ToolContext
+): Promise<ToolResult> {
+  const datasetId = input.datasetId as string;
+  const column = input.column as string;
+  const dateColumn = input.dateColumn as string | undefined;
+  const threshold = (input.threshold as number) || 2.0;
+
+  if (!datasetId || !column) {
+    return {
+      success: false,
+      error: { code: "INVALID_INPUT", message: "datasetId and column are required." },
+    };
+  }
+
+  // Verify dataset
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
+  const { data: dataset, error: dsError } = await supabase
+    .from("datasets")
+    .select("id, name, company_id")
+    .eq("id", datasetId)
+    .eq("company_id", context.companyId)
+    .single();
+
+  if (dsError || !dataset) {
+    return { success: false, error: { code: "DATASET_NOT_FOUND", message: "Dataset not found or access denied." } };
+  }
+
+  const analyticsUrl = process.env.ANALYTICS_SERVICE_URL;
+  if (!analyticsUrl) {
+    return { success: false, error: { code: "SERVICE_UNAVAILABLE", message: "Analytics service not connected." } };
+  }
+
+  try {
+    const response = await fetch(`${analyticsUrl}/analytics/detect_anomalies`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${process.env.ANALYTICS_SERVICE_SECRET || ""}`,
+      },
+      body: JSON.stringify({
+        dataset_id: datasetId,
+        company_id: context.companyId,
+        column,
+        date_column: dateColumn,
+        threshold,
+      }),
+    });
+
+    const result = await response.json();
+    return result;
+  } catch {
+    return { success: false, error: { code: "SERVICE_ERROR", message: "Analytics service unavailable." } };
+  }
+}
+
+// ── Forecast Metric ──
+
+async function executeForecastMetric(
+  input: ToolInput,
+  context: ToolContext
+): Promise<ToolResult> {
+  const datasetId = input.datasetId as string;
+  const column = input.column as string;
+  const dateColumn = input.dateColumn as string;
+  const periods = (input.periods as number) || 5;
+  const aggregation = (input.aggregation as string) || "sum";
+
+  if (!datasetId || !column || !dateColumn) {
+    return {
+      success: false,
+      error: { code: "INVALID_INPUT", message: "datasetId, column, and dateColumn are required." },
+    };
+  }
+
+  if (periods < 1 || periods > 52) {
+    return {
+      success: false,
+      error: { code: "INVALID_INPUT", message: "periods must be between 1 and 52." },
+    };
+  }
+
+  // Verify dataset
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
+  const { data: dataset, error: dsError } = await supabase
+    .from("datasets")
+    .select("id, name, company_id")
+    .eq("id", datasetId)
+    .eq("company_id", context.companyId)
+    .single();
+
+  if (dsError || !dataset) {
+    return { success: false, error: { code: "DATASET_NOT_FOUND", message: "Dataset not found or access denied." } };
+  }
+
+  const analyticsUrl = process.env.ANALYTICS_SERVICE_URL;
+  if (!analyticsUrl) {
+    return { success: false, error: { code: "SERVICE_UNAVAILABLE", message: "Analytics service not connected." } };
+  }
+
+  try {
+    const response = await fetch(`${analyticsUrl}/analytics/forecast`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${process.env.ANALYTICS_SERVICE_SECRET || ""}`,
+      },
+      body: JSON.stringify({
+        dataset_id: datasetId,
+        company_id: context.companyId,
+        column,
+        date_column: dateColumn,
+        periods,
+        aggregation,
+      }),
+    });
+
+    const result = await response.json();
+    return result;
+  } catch {
+    return { success: false, error: { code: "SERVICE_ERROR", message: "Analytics service unavailable." } };
+  }
+}
+
+// ── Run What-If ──
+
+async function executeRunWhatIf(
+  input: ToolInput,
+  context: ToolContext
+): Promise<ToolResult> {
+  // Accept either nested scenario object or flat parameters
+  const scenario = input.scenario as Record<string, unknown> | undefined;
+  const datasetId = (scenario?.datasetId || input.datasetId) as string;
+  const column = (scenario?.column || input.column) as string;
+  const changePercent = (scenario?.changePercent || scenario?.change_percent || input.changePercent) as number;
+  const filters = (scenario?.filters || input.filters) as Array<Record<string, unknown>> | undefined;
+  const dateColumn = (scenario?.dateColumn || input.dateColumn) as string | undefined;
+  const dateStart = (scenario?.dateStart || input.dateStart) as string | undefined;
+  const dateEnd = (scenario?.dateEnd || input.dateEnd) as string | undefined;
+
+  if (!datasetId || !column || changePercent === undefined || changePercent === null) {
+    return {
+      success: false,
+      error: { code: "INVALID_INPUT", message: "datasetId, column, and changePercent are required. Provide as: { datasetId, column, changePercent } or { scenario: { datasetId, column, changePercent } }" },
+    };
+  }
+
+  // Verify dataset
+  const supabase = context.supabase ?? (await import("@/lib/supabase/client")).createClient();
+  const { data: dataset, error: dsError } = await supabase
+    .from("datasets")
+    .select("id, name, company_id")
+    .eq("id", datasetId)
+    .eq("company_id", context.companyId)
+    .single();
+
+  if (dsError || !dataset) {
+    return { success: false, error: { code: "DATASET_NOT_FOUND", message: "Dataset not found or access denied." } };
+  }
+
+  const analyticsUrl = process.env.ANALYTICS_SERVICE_URL;
+  if (!analyticsUrl) {
+    return { success: false, error: { code: "SERVICE_UNAVAILABLE", message: "Analytics service not connected." } };
+  }
+
+  try {
+    const response = await fetch(`${analyticsUrl}/analytics/what_if`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${process.env.ANALYTICS_SERVICE_SECRET || ""}`,
+      },
+      body: JSON.stringify({
+        dataset_id: datasetId,
+        company_id: context.companyId,
+        column,
+        change_percent: changePercent,
+        filters,
+        date_column: dateColumn,
+        date_start: dateStart,
+        date_end: dateEnd,
+      }),
+    });
+
+    const result = await response.json();
+    return result;
+  } catch {
     return { success: false, error: { code: "SERVICE_ERROR", message: "Analytics service unavailable." } };
   }
 }

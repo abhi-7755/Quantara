@@ -6,7 +6,13 @@
  */
 
 import { createClient } from "@/lib/supabase/client";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MessageMetadata } from "@/types/copilot";
+
+// When called from the server (e.g. API routes), pass the server Supabase
+// client explicitly — the browser client has no session there and RLS
+// would reject every query. Client components can omit it.
+type DbClient = SupabaseClient | undefined;
 
 // ── Conversation Types ──
 
@@ -32,9 +38,10 @@ export interface Message {
 
 export async function listConversations(
   companyId: string,
-  options?: { limit?: number; offset?: number }
+  options?: { limit?: number; offset?: number },
+  supabaseOverride?: DbClient
 ): Promise<Conversation[]> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
   const limit = options?.limit ?? 50;
   const offset = options?.offset ?? 0;
 
@@ -57,9 +64,10 @@ export async function listConversations(
 
 export async function getConversation(
   conversationId: string,
-  companyId: string
+  companyId: string,
+  supabaseOverride?: DbClient
 ): Promise<Conversation | null> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("conversations")
@@ -81,9 +89,10 @@ export async function getConversation(
 export async function createConversation(
   companyId: string,
   userId: string,
-  title?: string
+  title?: string,
+  supabaseOverride?: DbClient
 ): Promise<Conversation | null> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("conversations")
@@ -108,9 +117,10 @@ export async function createConversation(
 export async function updateConversationTitle(
   conversationId: string,
   companyId: string,
-  title: string
+  title: string,
+  supabaseOverride?: DbClient
 ): Promise<boolean> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   const { error } = await supabase
     .from("conversations")
@@ -130,9 +140,10 @@ export async function updateConversationTitle(
 
 export async function deleteConversation(
   conversationId: string,
-  companyId: string
+  companyId: string,
+  supabaseOverride?: DbClient
 ): Promise<boolean> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   // First delete messages
   await supabase
@@ -157,8 +168,11 @@ export async function deleteConversation(
 
 // ── Messages ──
 
-export async function getMessages(conversationId: string): Promise<Message[]> {
-  const supabase = createClient();
+export async function getMessages(
+  conversationId: string,
+  supabaseOverride?: DbClient
+): Promise<Message[]> {
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("messages")
@@ -178,9 +192,10 @@ export async function createMessage(
   conversationId: string,
   role: Message["role"],
   content: string,
-  metadata?: MessageMetadata
+  metadata?: MessageMetadata,
+  supabaseOverride?: DbClient
 ): Promise<Message | null> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("messages")
@@ -211,9 +226,10 @@ export async function createMessage(
 
 export async function searchConversations(
   companyId: string,
-  query: string
+  query: string,
+  supabaseOverride?: DbClient
 ): Promise<Conversation[]> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("conversations")

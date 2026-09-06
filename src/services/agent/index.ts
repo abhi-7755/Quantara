@@ -8,7 +8,13 @@
  */
 
 import { createClient } from "@/lib/supabase/client";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AgentRunStatus, AgentType } from "@/types/database";
+
+// When called from the server (e.g. API routes), pass the server Supabase
+// client explicitly — the browser client has no session there and RLS
+// would reject every query. Client components can omit it.
+type DbClient = SupabaseClient | undefined;
 
 export interface AgentRun {
   id: string;
@@ -27,14 +33,17 @@ export interface AgentRun {
 
 // ── Create Agent Run ──
 
-export async function createAgentRun(params: {
-  companyId: string;
-  userId: string;
-  conversationId: string;
-  agentType: AgentType;
-  input: Record<string, unknown>;
-}): Promise<AgentRun | null> {
-  const supabase = createClient();
+export async function createAgentRun(
+  params: {
+    companyId: string;
+    userId: string;
+    conversationId: string;
+    agentType: AgentType;
+    input: Record<string, unknown>;
+  },
+  supabaseOverride?: DbClient
+): Promise<AgentRun | null> {
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("agent_runs")
@@ -67,9 +76,10 @@ export async function updateAgentRunStatus(
     output?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
     error?: string;
-  }
+  },
+  supabaseOverride?: DbClient
 ): Promise<boolean> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   const updateData: Record<string, unknown> = { status };
 
@@ -95,8 +105,11 @@ export async function updateAgentRunStatus(
 
 // ── Get Agent Run ──
 
-export async function getAgentRun(runId: string): Promise<AgentRun | null> {
-  const supabase = createClient();
+export async function getAgentRun(
+  runId: string,
+  supabaseOverride?: DbClient
+): Promise<AgentRun | null> {
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("agent_runs")
@@ -115,9 +128,10 @@ export async function getAgentRun(runId: string): Promise<AgentRun | null> {
 // ── List Agent Runs for Conversation ──
 
 export async function getConversationAgentRuns(
-  conversationId: string
+  conversationId: string,
+  supabaseOverride?: DbClient
 ): Promise<AgentRun[]> {
-  const supabase = createClient();
+  const supabase = supabaseOverride ?? createClient();
 
   const { data, error } = await supabase
     .from("agent_runs")

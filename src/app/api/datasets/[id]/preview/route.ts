@@ -77,6 +77,19 @@ export async function GET(
         );
         if (response.ok) {
           const data = await response.json();
+          // Apply PII masking to sensitive columns (same as basic preview path)
+          if (Array.isArray(data?.rows) && sensitiveColumns.size > 0) {
+            data.rows = data.rows.map((row: Record<string, unknown>) => {
+              const masked: Record<string, unknown> = { ...row };
+              for (const colName of sensitiveColumns) {
+                const val = masked[colName];
+                if (typeof val === "string") {
+                  masked[colName] = maskPII(val);
+                }
+              }
+              return masked;
+            });
+          }
           return NextResponse.json(data);
         }
       } catch {

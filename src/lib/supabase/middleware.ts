@@ -42,5 +42,18 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  return { supabaseResponse, user };
+  // Check if user has a company
+  let hasCompany = false;
+  if (user) {
+    const { data: membership } = await supabase
+      .from("company_members")
+      .select("id")
+      .eq("user_id", user.id)
+      .limit(1)
+      .maybeSingle();
+
+    hasCompany = !!membership;
+  }
+
+  return { supabaseResponse, user, hasCompany };
 }

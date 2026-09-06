@@ -69,7 +69,7 @@ export async function POST(
           body: JSON.stringify({
             dataset_id: id,
             company_id: dataset.company_id,
-            file_path: dataset.storage_path,
+            storage_path: dataset.storage_path,
             file_type: fileExt,
             file_name: fileName,
           }),

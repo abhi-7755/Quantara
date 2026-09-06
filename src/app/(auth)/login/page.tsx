@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { login, signInWithGoogle } from "@/services/auth";
+import { getUserCompanies } from "@/services/companies";
 import { Eye, EyeOff, Mail, Lock } from "lucide-react";
 
 export default function LoginPage() {
@@ -29,7 +30,12 @@ export default function LoginPage() {
       return;
     }
 
-    router.push("/dashboard");
+    const companies = await getUserCompanies();
+    if (companies.length > 0) {
+      router.push("/dashboard");
+    } else {
+      router.push("/onboarding");
+    }
   };
 
   const handleGoogle = async () => {

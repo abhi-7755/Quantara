@@ -7,6 +7,7 @@ All calculations are performed by code - never fabricated by LLM.
 
 import pandas as pd
 import numpy as np
+from io import BytesIO
 from typing import Dict, Any, List, Optional
 import os
 import tempfile
@@ -39,11 +40,11 @@ def _load_dataset_from_storage(company_id: str, dataset_id: str, storage_path: s
         
         # Determine file type from path
         if storage_path.endswith(".csv"):
-            df = pd.read_csv(pd.io.common.BytesIO(response))
+            df = pd.read_csv(BytesIO(response))
         elif storage_path.endswith((".xlsx", ".xls")):
-            df = pd.read_excel(pd.io.common.BytesIO(response))
+            df = pd.read_excel(BytesIO(response))
         else:
-            df = pd.read_csv(pd.io.common.BytesIO(response))
+            df = pd.read_csv(BytesIO(response))
         
         return df
     except Exception as e:

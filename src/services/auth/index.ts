@@ -13,8 +13,6 @@
  */
 
 import { createClient } from "@/lib/supabase/client";
-import { createAdminClient } from "@/lib/supabase/admin";
-import type { CompanyRole, BusinessType } from "@/types/database";
 
 // ── Signup ──
 

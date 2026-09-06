@@ -10,6 +10,7 @@ import type {
   LLMProviderType,
   LLMGenerateOptions,
   LLMResponse,
+  ToolDefinition,
 } from "@/types/copilot";
 
 // ── Provider Configuration ──
@@ -85,6 +86,49 @@ function getModelName(): string {
     default:
       return "gpt-4o";
   }
+}
+
+// ── Tool Conversion ──
+
+/**
+ * Convert Quantara ToolDefinition[] to Ollama/OpenAI-compatible tool format.
+ */
+export function convertToolsForOllama(tools: ToolDefinition[]): Array<{
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}> {
+  return tools.map((tool) => {
+    const properties: Record<string, unknown> = {};
+    const required: string[] = [];
+
+    for (const [key, schema] of Object.entries(tool.inputSchema)) {
+      const s = schema as Record<string, unknown>;
+      properties[key] = {
+        type: s.type || "string",
+        description: s.description || key,
+      };
+      if (s.required) {
+        required.push(key);
+      }
+    }
+
+    return {
+      type: "function" as const,
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: {
+          type: "object",
+          properties,
+          ...(required.length > 0 ? { required } : {}),
+        },
+      },
+    };
+  });
 }
 
 // ── Provider Factory ──
@@ -331,23 +375,35 @@ class OllamaProvider implements LLMProvider {
         ? [{ role: "system" as const, content: systemMessage.content }]
         : []),
       ...otherMessages.map((m) => ({
-        role: m.role as "user" | "assistant",
+        role: m.role as "user" | "assistant" | "tool",
         content: m.content,
+        ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
       })),
     ];
+
+    // Build request body
+    const body: Record<string, unknown> = {
+      model: this.model,
+      messages,
+      stream: false,
+      options: {
+        temperature: options.temperature ?? 0.3,
+        num_predict: options.maxTokens ?? 4096,
+      },
+    };
+
+    // Include tool definitions if provided
+    if (options.tools && options.tools.length > 0) {
+      body.tools = convertToolsForOllama(options.tools);
+      // Disable thinking mode for qwen3 when using tools
+      // (thinking consumes tokens before tool calls are generated)
+      (body as Record<string, unknown>).think = false;
+    }
 
     const response = await fetch(`${this.baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: this.model,
-        messages,
-        stream: false,
-        options: {
-          temperature: options.temperature ?? 0.3,
-          num_predict: options.maxTokens ?? 4096,
-        },
-      }),
+      body: JSON.stringify(body),
     });
 
     if (!response.ok) {
@@ -356,9 +412,30 @@ class OllamaProvider implements LLMProvider {
     }
 
     const data = await response.json();
+    const msg = data.message;
+
+    // Parse tool calls from Ollama response
+    let toolCalls: LLMResponse["toolCalls"] = undefined;
+    if (msg?.tool_calls && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+      toolCalls = msg.tool_calls.map((tc: Record<string, unknown>, index: number) => {
+        const func = tc.function as Record<string, unknown>;
+        const args = func.arguments;
+        // Ollama returns arguments as an object, not a string
+        const argsStr = typeof args === "string" ? args : JSON.stringify(args || {});
+        return {
+          id: `call_${Date.now()}_${index}`,
+          type: "function" as const,
+          function: {
+            name: func.name as string,
+            arguments: argsStr,
+          },
+        };
+      });
+    }
 
     return {
-      content: data.message?.content || null,
+      content: msg?.content || null,
+      toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
       usage: data.prompt_eval_count != null ? {
         promptTokens: data.prompt_eval_count || 0,
         completionTokens: data.eval_count || 0,

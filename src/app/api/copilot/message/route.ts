@@ -86,11 +86,14 @@ export async function POST(request: NextRequest) {
     }
 
     // 6. Send investigation message
+    // Pass the server Supabase client so the service's DB operations run
+    // with the user's session (the browser client has no session on the server).
     const result = await sendInvestigationMessage({
       companyId: conversation.company_id,
       userId: user.id,
       conversationId,
       message: message.trim(),
+      supabase,
     });
 
     if (!result.success) {

@@ -11,8 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs } from "@/components/ui/tabs";
 import { Avatar } from "@/components/ui/avatar";
 import { Sparkline } from "@/components/ui/sparkline";
-import { mockMetrics, mockExecutiveBrief, mockSignals, mockRevenueData, mockRevenueSummary, mockContributions, mockInvestigations, mockDataHealth } from "@/lib/mock-data";
-import type { ContributionDimension, Investigation, DatasetHealth, BusinessSignal } from "@/lib/mock-data";
+import type { ContributionDimension, Investigation, BusinessSignal } from "@/lib/mock-data";
 import {
   ArrowUpRight,
   ArrowDownRight,
@@ -34,15 +33,30 @@ import {
   Mic,
   Sparkles,
   ChevronRight,
+  BarChart3,
 } from "lucide-react";
 
 /* ═══════════════════════════════════════════════════════════════
    EXECUTIVE KPI STRIP
    ═══════════════════════════════════════════════════════════════ */
 
-function KPICard({ metric, index }: { metric: typeof mockMetrics[0]; index: number }) {
+interface RealKPIMetric {
+  id: string;
+  label: string;
+  value: string;
+  numericValue: number;
+  changePercent: number | null;
+  changeDirection: "up" | "down" | "neutral";
+  period: string;
+  sparklineData: number[] | null;
+  available: boolean;
+}
+
+function KPICard({ metric, index }: { metric: RealKPIMetric; index: number }) {
   const isDown = metric.changeDirection === "down";
   const isUp = metric.changeDirection === "up";
+  const showSparkline = metric.sparklineData != null && metric.sparklineData.length > 0;
+  const showChange = metric.changePercent != null && metric.available;
 
   return (
     <div
@@ -58,12 +72,14 @@ function KPICard({ metric, index }: { metric: typeof mockMetrics[0]; index: numb
         <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
           {metric.label}
         </span>
-        <Sparkline
-          data={metric.sparklineData}
-          trend={metric.changeDirection}
-          width={64}
-          height={24}
-        />
+        {showSparkline && (
+          <Sparkline
+            data={metric.sparklineData ?? []}
+            trend={metric.changeDirection}
+            width={64}
+            height={24}
+          />
+        )}
       </div>
 
       <div className="mb-2">
@@ -72,28 +88,30 @@ function KPICard({ metric, index }: { metric: typeof mockMetrics[0]; index: numb
         </span>
       </div>
 
-      <div className="flex items-center gap-2">
-        <span
-          className={cn(
-            "inline-flex items-center gap-0.5 text-xs font-semibold",
-            isDown && "text-danger-600 dark:text-danger-400",
-            isUp && "text-success-600 dark:text-success-400",
-            !isDown && !isUp && "text-neutral-500"
-          )}
-        >
-          {isDown ? (
-            <ArrowDownRight className="h-3 w-3" />
-          ) : isUp ? (
-            <ArrowUpRight className="h-3 w-3" />
-          ) : (
-            <Minus className="h-3 w-3" />
-          )}
-          {Math.abs(metric.changePercent)}%
-        </span>
-        <span className="text-xs text-neutral-400 dark:text-neutral-500">
-          vs previous month
-        </span>
-      </div>
+      {showChange && (
+        <div className="flex items-center gap-2">
+          <span
+            className={cn(
+              "inline-flex items-center gap-0.5 text-xs font-semibold",
+              isDown && "text-danger-600 dark:text-danger-400",
+              isUp && "text-success-600 dark:text-success-400",
+              !isDown && !isUp && "text-neutral-500"
+            )}
+          >
+            {isDown ? (
+              <ArrowDownRight className="h-3 w-3" />
+            ) : isUp ? (
+              <ArrowUpRight className="h-3 w-3" />
+            ) : (
+              <Minus className="h-3 w-3" />
+            )}
+            {Math.abs(metric.changePercent ?? 0)}%
+          </span>
+          <span className="text-xs text-neutral-400 dark:text-neutral-500">
+            vs previous month
+          </span>
+        </div>
+      )}
 
       <div className="mt-3 pt-3 border-t border-neutral-100 dark:border-neutral-800">
         <span className="text-[11px] text-neutral-400 dark:text-neutral-500">
@@ -108,8 +126,108 @@ function KPICard({ metric, index }: { metric: typeof mockMetrics[0]; index: numb
    AI EXECUTIVE BRIEF
    ═══════════════════════════════════════════════════════════════ */
 
+interface RealExecutiveBrief {
+  updatedAt: string;
+  updatedAtLabel: string;
+  summary: string;
+  primarySignal: string;
+  supportingFacts: string[];
+}
+
 function ExecutiveBrief() {
-  const brief = mockExecutiveBrief;
+  const { currentCompany } = useAuth();
+  const [brief, setBrief] = useState<RealExecutiveBrief | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const companyId = currentCompany?.id;
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/dashboard/brief?companyId=${companyId}`);
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || "Failed to load executive brief");
+        }
+        const data = await res.json();
+        if (!cancelled && data.available) {
+          setBrief(data);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load executive brief");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompany]);
+
+  if (loading) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "300ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <div className="flex items-start justify-between mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 dark:bg-brand-950/50">
+                <Sparkles className="h-4 w-4 text-brand-500" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                  AI Executive Brief
+                </h3>
+              </div>
+            </div>
+          </div>
+          <div className="space-y-3">
+            <div className="h-4 rounded bg-neutral-100 dark:bg-neutral-800 animate-pulse w-3/4" />
+            <div className="h-4 rounded bg-neutral-100 dark:bg-neutral-800 animate-pulse w-full" />
+            <div className="h-4 rounded bg-neutral-100 dark:bg-neutral-800 animate-pulse w-1/2" />
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (error || !brief) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "300ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <div className="flex items-start justify-between mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 dark:bg-brand-950/50">
+                <Sparkles className="h-4 w-4 text-brand-500" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                  AI Executive Brief
+                </h3>
+              </div>
+            </div>
+          </div>
+          <div className="rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-500/10">
+            <p className="text-sm text-danger-700 dark:text-danger-300">
+              {error || "No data available for executive brief."}
+            </p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Card className="animate-slide-up" style={{ animationDelay: "300ms", animationFillMode: "backwards" } as React.CSSProperties}>
@@ -203,6 +321,118 @@ function signalSeverityIndicator(severity: BusinessSignal["severity"]) {
 }
 
 function BusinessSignals() {
+  const { currentCompany } = useAuth();
+  const [signals, setSignals] = useState<BusinessSignal[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const companyId = currentCompany?.id;
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/dashboard/signals?companyId=${companyId}`);
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || "Failed to load signals");
+        }
+        const result = await res.json();
+        if (!cancelled) {
+          setSignals(result.signals || []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load signals");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompany]);
+
+  if (loading) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "360ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Business Signals"
+            subtitle="Emerging patterns detected across your data"
+            action={
+              <Button variant="ghost" size="sm">
+                View all
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="space-y-2.5">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-20 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+            ))}
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "360ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Business Signals"
+            subtitle="Emerging patterns detected across your data"
+            action={
+              <Button variant="ghost" size="sm">
+                View all
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-500/10">
+            <p className="text-sm text-danger-700 dark:text-danger-300">{error}</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (signals.length === 0) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "360ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Business Signals"
+            subtitle="Emerging patterns detected across your data"
+            action={
+              <Button variant="ghost" size="sm">
+                View all
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="flex flex-col items-center justify-center py-8 text-center">
+            <Zap className="h-10 w-10 text-neutral-300 dark:text-neutral-600 mb-3" />
+            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">No significant signals detected</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Upload a dataset with sufficient history to detect patterns.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
   return (
     <Card className="animate-slide-up" style={{ animationDelay: "360ms", animationFillMode: "backwards" } as React.CSSProperties}>
       <div className="p-6">
@@ -218,7 +448,7 @@ function BusinessSignals() {
         />
 
         <div className="space-y-2.5">
-          {mockSignals.map((signal) => (
+          {signals.map((signal) => (
             <div
               key={signal.id}
               className={cn(
@@ -265,13 +495,115 @@ function BusinessSignals() {
    REVENUE INTELLIGENCE
    ═══════════════════════════════════════════════════════════════ */
 
+interface RealRevenueBucket {
+  date: string;
+  label: string;
+  revenue: number;
+  previousPeriod: number;
+}
+
+interface RealRevenueSummary {
+  currentTrend: number;
+  previousPeriod: string;
+  peak: string;
+}
+
 function RevenueIntelligence() {
+  const { currentCompany } = useAuth();
   const [period, setPeriod] = useState("30D");
-  const data = mockRevenueData[period];
+  const [data, setData] = useState<RealRevenueBucket[]>([]);
+  const [summary, setSummary] = useState<RealRevenueSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const companyId = currentCompany?.id;
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/dashboard/revenue?companyId=${companyId}&period=${period}`);
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || "Failed to load revenue data");
+        }
+        const result = await res.json();
+        if (!cancelled) {
+          if (result.available) {
+            setData(result.data || []);
+            setSummary(result.summary);
+          } else {
+            setData([]);
+            setSummary(null);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load revenue data");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompany, period]);
+
+  if (loading) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "420ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader title="Revenue Intelligence" subtitle="Trend analysis with period comparison" />
+          <div className="h-48 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+        </div>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "420ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader title="Revenue Intelligence" subtitle="Trend analysis with period comparison" />
+          <div className="rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-500/10">
+            <p className="text-sm text-danger-700 dark:text-danger-300">{error}</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (data.length === 0 || !summary) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "420ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader title="Revenue Intelligence" subtitle="Trend analysis with period comparison" />
+          <div className="flex flex-col items-center justify-center py-8 text-center">
+            <TrendingDown className="h-10 w-10 text-neutral-300 dark:text-neutral-600 mb-3" />
+            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">No revenue data available</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Upload a dataset with revenue and date columns to see trends.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
 
   const maxRevenue = Math.max(...data.map((d) => d.revenue));
   const maxPrev = data.some((d) => d.previousPeriod) ? Math.max(...data.map((d) => d.previousPeriod || 0)) : 0;
   const chartMax = Math.max(maxRevenue, maxPrev);
+
+  const trendDirection = summary.currentTrend > 0 ? "up" : summary.currentTrend < 0 ? "down" : "neutral";
+  const TrendIcon = trendDirection === "up" ? TrendingUp : trendDirection === "down" ? TrendingDown : Minus;
 
   return (
     <Card className="animate-slide-up" style={{ animationDelay: "420ms", animationFillMode: "backwards" } as React.CSSProperties}>
@@ -300,7 +632,7 @@ function RevenueIntelligence() {
               <div key={i} className="flex-1 flex flex-col items-center gap-1">
                 <div className="flex items-end gap-1 w-full h-40">
                   {/* Previous period bar */}
-                  {d.previousPeriod && (
+                  {d.previousPeriod > 0 && (
                     <div
                       className="flex-1 rounded-t-sm bg-neutral-150 dark:bg-neutral-800 transition-all duration-500"
                       style={{
@@ -345,39 +677,46 @@ function RevenueIntelligence() {
         </div>
 
         {/* Summary stats */}
-        <div className="grid grid-cols-3 gap-4 pt-5 border-t border-neutral-100 dark:border-neutral-800">
-          <div>
-            <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-              Current trend
-            </span>
-            <div className="mt-1 flex items-center gap-1">
-              <TrendingDown className="h-4 w-4 text-danger-500" />
-              <span className="text-lg font-semibold text-danger-600 dark:text-danger-400">
-                {mockRevenueSummary.currentTrend}%
+        {summary && (
+          <div className="grid grid-cols-3 gap-4 pt-5 border-t border-neutral-100 dark:border-neutral-800">
+            <div>
+              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                Current trend
               </span>
+              <div className="mt-1 flex items-center gap-1">
+                <TrendIcon className="h-4 w-4 text-neutral-500" />
+                <span className={cn(
+                  "text-lg font-semibold",
+                  trendDirection === "up" && "text-success-600 dark:text-success-400",
+                  trendDirection === "down" && "text-danger-600 dark:text-danger-400",
+                  trendDirection === "neutral" && "text-neutral-600 dark:text-neutral-400"
+                )}>
+                  {Math.abs(summary.currentTrend)}%
+                </span>
+              </div>
+            </div>
+            <div>
+              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                Previous period
+              </span>
+              <div className="mt-1">
+                <span className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                  {summary.previousPeriod}
+                </span>
+              </div>
+            </div>
+            <div>
+              <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                Peak
+              </span>
+              <div className="mt-1">
+                <span className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                  {summary.peak}
+                </span>
+              </div>
             </div>
           </div>
-          <div>
-            <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-              Previous period
-            </span>
-            <div className="mt-1">
-              <span className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                {mockRevenueSummary.previousPeriod}
-              </span>
-            </div>
-          </div>
-          <div>
-            <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-              Peak
-            </span>
-            <div className="mt-1">
-              <span className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                {mockRevenueSummary.peak}
-              </span>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
     </Card>
   );
@@ -387,9 +726,159 @@ function RevenueIntelligence() {
    CONTRIBUTION ANALYSIS
    ═══════════════════════════════════════════════════════════════ */
 
+interface RealContributionItem {
+  id: string;
+  name: string;
+  impact: number;
+  impactFormatted: string;
+  revenue?: number;
+  percentOfTotal?: number;
+}
+
 function ContributionAnalysis() {
+  const { currentCompany } = useAuth();
   const [dimension, setDimension] = useState<ContributionDimension>("product");
-  const items = mockContributions[dimension];
+  const [items, setItems] = useState<RealContributionItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const companyId = currentCompany?.id;
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/dashboard/contributions?companyId=${companyId}&dimension=${dimension}`);
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || "Failed to load contributions");
+        }
+        const result = await res.json();
+        if (!cancelled) {
+          if (result.available) {
+            setItems(result.items || []);
+          } else {
+            setItems([]);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load contributions");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompany, dimension]);
+
+  if (loading) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "480ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                What is moving the business?
+              </h3>
+              <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                Revenue impact by {dimension}
+              </p>
+            </div>
+            <Tabs
+              tabs={[
+                { id: "product", label: "Product" },
+                { id: "region", label: "Region" },
+                { id: "channel", label: "Channel" },
+              ]}
+              activeTab={dimension}
+              onChange={(v) => setDimension(v as ContributionDimension)}
+            />
+          </div>
+          <div className="space-y-3">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+            ))}
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "480ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                What is moving the business?
+              </h3>
+              <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                Revenue impact by {dimension}
+              </p>
+            </div>
+            <Tabs
+              tabs={[
+                { id: "product", label: "Product" },
+                { id: "region", label: "Region" },
+                { id: "channel", label: "Channel" },
+              ]}
+              activeTab={dimension}
+              onChange={(v) => setDimension(v as ContributionDimension)}
+            />
+          </div>
+          <div className="rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-500/10">
+            <p className="text-sm text-danger-700 dark:text-danger-300">{error}</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "480ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                What is moving the business?
+              </h3>
+              <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                Revenue impact by {dimension}
+              </p>
+            </div>
+            <Tabs
+              tabs={[
+                { id: "product", label: "Product" },
+                { id: "region", label: "Region" },
+                { id: "channel", label: "Channel" },
+              ]}
+              activeTab={dimension}
+              onChange={(v) => setDimension(v as ContributionDimension)}
+            />
+          </div>
+          <div className="flex flex-col items-center justify-center py-8 text-center">
+            <BarChart3 className="h-10 w-10 text-neutral-300 dark:text-neutral-600 mb-3" />
+            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">No {dimension} data available</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Upload a dataset with a {dimension} column to see contribution analysis.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
 
   const maxImpact = Math.max(...items.map((d) => Math.abs(d.impact)));
 
@@ -576,6 +1065,11 @@ function CopilotEntry() {
    ═══════════════════════════════════════════════════════════════ */
 
 function RecentInvestigations() {
+  const { currentCompany } = useAuth();
+  const [investigations, setInvestigations] = useState<Investigation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const statusIcon = (status: Investigation["status"]) => {
     switch (status) {
       case "completed":
@@ -598,6 +1092,113 @@ function RecentInvestigations() {
     }
   };
 
+  useEffect(() => {
+    const companyId = currentCompany?.id;
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/dashboard/investigations?companyId=${companyId}`);
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || "Failed to load investigations");
+        }
+        const result = await res.json();
+        if (!cancelled) {
+          setInvestigations(result.investigations || []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load investigations");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompany]);
+
+  if (loading) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "540ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Recent Investigations"
+            subtitle="Your latest business queries"
+            action={
+              <Button variant="ghost" size="sm">
+                View all
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="space-y-1">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-14 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+            ))}
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "540ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Recent Investigations"
+            subtitle="Your latest business queries"
+            action={
+              <Button variant="ghost" size="sm">
+                View all
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-500/10">
+            <p className="text-sm text-danger-700 dark:text-danger-300">{error}</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (investigations.length === 0) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "540ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Recent Investigations"
+            subtitle="Your latest business queries"
+            action={
+              <Button variant="ghost" size="sm">
+                View all
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="flex flex-col items-center justify-center py-8 text-center">
+            <Search className="h-10 w-10 text-neutral-300 dark:text-neutral-600 mb-3" />
+            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">No investigations yet</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Start a conversation in Copilot to see your investigation history.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
   return (
     <Card className="animate-slide-up" style={{ animationDelay: "540ms", animationFillMode: "backwards" } as React.CSSProperties}>
       <div className="p-6">
@@ -613,9 +1214,10 @@ function RecentInvestigations() {
         />
 
         <div className="space-y-1">
-          {mockInvestigations.map((inv) => (
-            <div
+          {investigations.map((inv) => (
+            <a
               key={inv.id}
+              href={inv.href}
               className="group flex items-center gap-3 rounded-xl p-3 transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800/50"
             >
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral-100 dark:bg-neutral-800">
@@ -645,7 +1247,7 @@ function RecentInvestigations() {
               </p>
 
               <ChevronRight className="h-4 w-4 shrink-0 text-neutral-300 dark:text-neutral-600 opacity-0 group-hover:opacity-100 transition-opacity" />
-            </div>
+            </a>
           ))}
         </div>
       </div>
@@ -657,22 +1259,46 @@ function RecentInvestigations() {
    DATA HEALTH
    ═══════════════════════════════════════════════════════════════ */
 
-function DataHealthCard({ dataset }: { dataset: DatasetHealth }) {
-  const statusColor = (status: DatasetHealth["status"]) => {
+interface RealDatasetHealth {
+  id: string;
+  name: string;
+  status: 'healthy' | 'warning' | 'critical';
+  statusLabel: string;
+  rowCount: number;
+  qualityScore: number;
+  lastSyncedLabel: string;
+}
+
+interface ApiDataset {
+  id: string;
+  name: string;
+  status: string;
+  row_count: number | null;
+  quality_score: number | null;
+  last_synced_at: string | null;
+}
+
+interface QualityResponse {
+  overall_score: number;
+  completeness: number;
+}
+
+function DataHealthCard({ dataset }: { dataset: RealDatasetHealth }) {
+  const statusColor = (status: RealDatasetHealth['status']) => {
     switch (status) {
-      case "healthy":
-        return "bg-success-500";
-      case "warning":
-        return "bg-warning-500";
-      case "critical":
-        return "bg-danger-500";
+      case 'healthy':
+        return 'bg-success-500';
+      case 'warning':
+        return 'bg-warning-500';
+      case 'critical':
+        return 'bg-danger-500';
     }
   };
 
   const scoreColor = (score: number) => {
-    if (score >= 90) return "text-success-600 dark:text-success-400";
-    if (score >= 75) return "text-warning-600 dark:text-warning-400";
-    return "text-danger-600 dark:text-danger-400";
+    if (score >= 90) return 'text-success-600 dark:text-success-400';
+    if (score >= 75) return 'text-warning-600 dark:text-warning-400';
+    return 'text-danger-600 dark:text-danger-400';
   };
 
   return (
@@ -698,7 +1324,7 @@ function DataHealthCard({ dataset }: { dataset: DatasetHealth }) {
             Rows
           </span>
           <p className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            {dataset.rowCount.toLocaleString()}
+            {(dataset.rowCount ?? 0).toLocaleString()}
           </p>
         </div>
         <div>
@@ -706,14 +1332,14 @@ function DataHealthCard({ dataset }: { dataset: DatasetHealth }) {
             Quality
           </span>
           <p className={cn("text-sm font-semibold", scoreColor(dataset.qualityScore))}>
-            {dataset.qualityScore}%
+            {dataset.qualityScore != null ? `${Math.round(dataset.qualityScore)}%` : '—'}
           </p>
         </div>
       </div>
 
       <div className="flex items-center justify-between pt-2 border-t border-neutral-100 dark:border-neutral-800">
         <span className="text-[11px] text-neutral-400 dark:text-neutral-500">
-          Last synced: {dataset.lastSyncedLabel}
+          Last synced: {dataset.lastSyncedLabel || '—'}
         </span>
         <button className="text-[11px] text-brand-600 dark:text-brand-400 font-medium hover:underline">
           Refresh
@@ -724,6 +1350,207 @@ function DataHealthCard({ dataset }: { dataset: DatasetHealth }) {
 }
 
 function DataHealth() {
+  const { currentCompany } = useAuth();
+  const [items, setItems] = useState<RealDatasetHealth[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const companyId = currentCompany?.id;
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/datasets?companyId=${companyId}`);
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || 'Failed to load datasets');
+        }
+        const data = await res.json();
+        const datasetsList = data.datasets || [];
+
+        if (datasetsList.length === 0) {
+          if (!cancelled) {
+            setItems([]);
+            setLoading(false);
+          }
+          return;
+        }
+
+        const qualityResults = await Promise.all(
+          datasetsList.map(async (ds: ApiDataset) => {
+            try {
+              const qRes = await fetch(`/api/datasets/${ds.id}/quality`);
+              if (!qRes.ok) return { dataset: ds, quality: null };
+              const qData = await qRes.json();
+              return { dataset: ds, quality: (qData.quality || null) as QualityResponse | null };
+            } catch {
+              return { dataset: ds, quality: null };
+            }
+          })
+        );
+
+        if (cancelled) return;
+
+        const mapped: RealDatasetHealth[] = qualityResults
+          .filter((result): result is { dataset: ApiDataset; quality: QualityResponse | null } => result !== null)
+          .map(({ dataset, quality }) => {
+            let status: RealDatasetHealth['status'] = 'warning';
+            let statusLabel = 'Processing';
+
+            if (dataset.status === 'error') {
+              status = 'critical';
+              statusLabel = 'Critical';
+            } else if (dataset.status === 'processing' || dataset.status === 'uploading') {
+              status = 'warning';
+              statusLabel = 'Processing';
+            } else if (dataset.status === 'archived') {
+              status = 'healthy';
+              statusLabel = 'Archived';
+            } else if (quality && typeof quality.overall_score === 'number') {
+              const score = quality.overall_score;
+              if (score >= 90) {
+                status = 'healthy';
+                statusLabel = 'Healthy';
+              } else if (score >= 75) {
+                status = 'warning';
+                statusLabel = 'Needs attention';
+              } else {
+                status = 'critical';
+                statusLabel = 'Critical';
+              }
+            } else if (dataset.status === 'ready') {
+              status = 'healthy';
+              statusLabel = 'Healthy';
+            }
+
+            let lastSyncedLabel = '—';
+            if (dataset.last_synced_at) {
+              const date = new Date(dataset.last_synced_at);
+              const now = new Date();
+              const isToday = date.toDateString() === now.toDateString();
+              const yesterday = new Date(now);
+              yesterday.setDate(yesterday.getDate() - 1);
+              const isYesterday = date.toDateString() === yesterday.toDateString();
+
+              const hours = date.getHours().toString().padStart(2, '0');
+              const minutes = date.getMinutes().toString().padStart(2, '0');
+
+              if (isToday) {
+                lastSyncedLabel = `Today, ${hours}:${minutes}`;
+              } else if (isYesterday) {
+                lastSyncedLabel = `Yesterday, ${hours}:${minutes}`;
+              } else {
+                const month = date.toLocaleString('en-US', { month: 'short' });
+                const day = date.getDate();
+                lastSyncedLabel = `${month} ${day}, ${hours}:${minutes}`;
+              }
+            }
+
+            return {
+              id: dataset.id,
+              name: dataset.name,
+              status,
+              statusLabel,
+              rowCount: dataset.row_count ?? 0,
+              qualityScore: Math.round(quality?.overall_score ?? dataset.quality_score ?? 0),
+              lastSyncedLabel,
+            };
+          });
+
+        setItems(mapped);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load data health');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompany]);
+
+  if (loading) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "600ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Data Health"
+            subtitle="Dataset quality overview"
+            action={
+              <Button variant="ghost" size="sm">
+                Manage
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="space-y-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-32 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+            ))}
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "600ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Data Health"
+            subtitle="Dataset quality overview"
+            action={
+              <Button variant="ghost" size="sm">
+                Manage
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-500/10">
+            <p className="text-sm text-danger-700 dark:text-danger-300">{error}</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <Card className="animate-slide-up" style={{ animationDelay: "600ms", animationFillMode: "backwards" } as React.CSSProperties}>
+        <div className="p-6">
+          <CardHeader
+            title="Data Health"
+            subtitle="Dataset quality overview"
+            action={
+              <Button variant="ghost" size="sm">
+                Manage
+              </Button>
+            }
+            className="mb-4"
+          />
+          <div className="flex flex-col items-center justify-center py-8 text-center">
+            <Database className="h-10 w-10 text-neutral-300 dark:text-neutral-600 mb-3" />
+            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">No datasets to analyze</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Upload a dataset to see its data health report.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
   return (
     <Card className="animate-slide-up" style={{ animationDelay: "600ms", animationFillMode: "backwards" } as React.CSSProperties}>
       <div className="p-6">
@@ -737,9 +1564,8 @@ function DataHealth() {
           }
           className="mb-4"
         />
-
         <div className="space-y-3">
-          {mockDataHealth.map((dataset) => (
+          {items.map((dataset) => (
             <DataHealthCard key={dataset.id} dataset={dataset} />
           ))}
         </div>
@@ -753,6 +1579,48 @@ function DataHealth() {
    ═══════════════════════════════════════════════════════════════ */
 
 export default function CommandCenter() {
+  const { currentCompany } = useAuth();
+  const [kpis, setKpis] = useState<RealKPIMetric[]>([]);
+  const [kpisLoading, setKpisLoading] = useState(true);
+  const [kpisError, setKpisError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const companyId = currentCompany?.id;
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      setKpisLoading(true);
+      setKpisError(null);
+      try {
+        const res = await fetch(`/api/dashboard/kpi?companyId=${companyId}`);
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || "Failed to load KPIs");
+        }
+        const data = await res.json();
+        if (!cancelled) {
+          setKpis(data.kpis || []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setKpisError(err instanceof Error ? err.message : "Failed to load KPIs");
+        }
+      } finally {
+        if (!cancelled) {
+          setKpisLoading(false);
+        }
+      }
+    }
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentCompany]);
+
   return (
     <PageContainer>
       <PageHeader
@@ -765,11 +1633,23 @@ export default function CommandCenter() {
 
       {/* Executive KPI Strip */}
       <section className="mt-6">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {mockMetrics.map((metric, i) => (
-            <KPICard key={metric.id} metric={metric} index={i} />
-          ))}
-        </div>
+        {kpisLoading ? (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="h-32 rounded-2xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+            ))}
+          </div>
+        ) : kpisError ? (
+          <div className="rounded-lg border border-danger-200 bg-danger-50 p-4 dark:border-danger-800 dark:bg-danger-500/10">
+            <p className="text-sm text-danger-700 dark:text-danger-300">{kpisError}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {kpis.map((metric, i) => (
+              <KPICard key={metric.id} metric={metric} index={i} />
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Executive Brief + Signals */}

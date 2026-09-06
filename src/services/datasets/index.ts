@@ -79,7 +79,7 @@ export async function createDataset({
       description: description || null,
       source_type: sourceType,
       storage_path: storagePath || null,
-      status: "processing" as DatasetStatus,
+      status: "uploading" as DatasetStatus,
       created_by: createdBy || null,
     })
     .select()

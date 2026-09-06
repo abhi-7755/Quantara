@@ -6,8 +6,8 @@
  */
 
 import { createClient } from "@/lib/supabase/client";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  createConversation,
   createMessage,
   getMessages,
   updateConversationTitle,
@@ -16,7 +16,23 @@ import {
 } from "@/services/conversations";
 import { createAgentRun, updateAgentRunStatus } from "@/services/agent";
 import { executeTool, getAvailableTools } from "@/services/tools";
-import type { MessageMetadata, OrchestratorOutput, ProcessingStep, EvidenceItem } from "@/types/copilot";
+import type {
+  MessageMetadata,
+  OrchestratorOutput,
+  ProcessingStep,
+  EvidenceItem,
+  ToolCallRecord,
+  ToolResult,
+} from "@/types/copilot";
+
+// When called from the server (e.g. API routes), the server Supabase client
+// must be passed in — the browser client has no session there and RLS
+// would reject every query. Client components can omit it.
+type DbClient = SupabaseClient | undefined;
+
+// ── Constants ──
+
+const MAX_TOOL_ROUNDS = 5;
 
 // ── Generate Title from Question ──
 
@@ -38,8 +54,12 @@ function generateTitleFromQuestion(question: string): string {
 
 // ── Get Copilot Context ──
 
-export async function getCopilotContext(companyId: string, userId: string) {
-  const supabase = createClient();
+export async function getCopilotContext(
+  companyId: string,
+  userId: string,
+  supabaseOverride?: DbClient
+) {
+  const supabase = supabaseOverride ?? createClient();
 
   // Fetch datasets
   const { data: datasets } = await supabase
@@ -85,37 +105,41 @@ export async function sendInvestigationMessage(params: {
   userId: string;
   conversationId: string;
   message: string;
+  /** Server Supabase client — REQUIRED when called from API routes. */
+  supabase?: SupabaseClient;
 }): Promise<InvestigationResult> {
   const { companyId, userId, conversationId, message } = params;
+  const supabase = params.supabase ?? createClient();
+  let agentRun: Awaited<ReturnType<typeof createAgentRun>> | undefined;
 
   try {
     // 1. Save user message
-    const userMessage = await createMessage(conversationId, "user", message);
+    const userMessage = await createMessage(conversationId, "user", message, undefined, supabase);
     if (!userMessage) {
       return { success: false, error: "Failed to save your message." };
     }
 
     // 2. Get context
-    const context = await getCopilotContext(companyId, userId);
+    const context = await getCopilotContext(companyId, userId, supabase);
 
     // 3. Get conversation history for context
-    const messages = await getMessages(conversationId);
+    const messages = await getMessages(conversationId, supabase);
     const recentMessages = messages.slice(-10).map((m) => ({
       role: m.role,
       content: m.content,
     }));
 
     // 4. Create agent run
-    const agentRun = await createAgentRun({
+    agentRun = await createAgentRun({
       companyId,
       userId,
       conversationId,
       agentType: "orchestrator",
       input: { message, recentMessages: recentMessages.length },
-    });
+    }, supabase);
 
     if (agentRun) {
-      await updateAgentRunStatus(agentRun.id, "running");
+      await updateAgentRunStatus(agentRun.id, "running", undefined, supabase);
     }
 
     // 5. Process with orchestrator
@@ -136,6 +160,7 @@ export async function sendInvestigationMessage(params: {
       datasets: context.datasets,
       role: context.user.role,
       agentRunId: agentRun?.id,
+      supabase,
     });
 
     // 6. Save assistant response
@@ -154,7 +179,8 @@ export async function sendInvestigationMessage(params: {
       conversationId,
       "assistant",
       orchestratorResult.response,
-      assistantMetadata
+      assistantMetadata,
+      supabase
     );
 
     // 7. Update agent run
@@ -168,11 +194,11 @@ export async function sendInvestigationMessage(params: {
         metadata: {
           provider: orchestratorResult.confidence?.level,
         },
-      });
+      }, supabase);
     }
 
     // 8. Auto-generate title for first message
-    const { data: convMessages } = await createClient()
+    const { data: convMessages } = await supabase
       .from("messages")
       .select("id")
       .eq("conversation_id", conversationId)
@@ -180,11 +206,11 @@ export async function sendInvestigationMessage(params: {
 
     if (convMessages && convMessages.length <= 1) {
       const title = generateTitleFromQuestion(message);
-      await updateConversationTitle(conversationId, companyId, title);
+      await updateConversationTitle(conversationId, companyId, title, supabase);
     }
 
     // 9. Fetch updated conversation
-    const { data: conversation } = await createClient()
+    const { data: conversation } = await supabase
       .from("conversations")
       .select("*")
       .eq("id", conversationId)
@@ -199,12 +225,21 @@ export async function sendInvestigationMessage(params: {
   } catch (err) {
     console.error("[Copilot] Investigation failed:", err);
 
+    // Update agent run status to failed if it was created
+    const errorMessage = err instanceof Error ? err.message : "Unknown error";
+    if (agentRun) {
+      await updateAgentRunStatus(agentRun.id, "failed", {
+        error: errorMessage,
+      }, supabase);
+    }
+
     // Try to save error message
     await createMessage(
       conversationId,
       "assistant",
       "Something interrupted this investigation. Please try again.",
-      { messageType: "error", status: "error" }
+      { messageType: "error", status: "error" },
+      supabase
     );
 
     return {
@@ -225,15 +260,16 @@ async function runOrchestrator(params: {
   datasets: Array<{ id: string; name: string; row_count: number | null; status: string; quality_score: number | null }>;
   role: string;
   agentRunId?: string;
+  supabase?: SupabaseClient;
 }): Promise<OrchestratorOutput> {
-  const { companyId, userId, message, recentMessages, datasets, role } = params;
+  const { companyId, userId, recentMessages, datasets, role } = params;
 
   // Check if LLM is configured
   const llmConfigured = await checkLLMConfiguration();
 
   if (!llmConfigured.configured) {
     return {
-      response: formatProviderNotConfiguredMessage(llmConfigured.provider),
+      response: formatProviderNotConfiguredMessage(),
       confidence: { level: "unknown" },
       processingSteps: [
         { id: "understand", label: "Understanding your question", status: "completed" },
@@ -247,15 +283,15 @@ async function runOrchestrator(params: {
 
   // Build system prompt with context
   const systemPrompt = buildSystemPrompt({
-    companyName: params.companyId, // Will be replaced with actual name
+    companyName: params.companyId,
     datasets,
     role,
     availableTools: availableTools.map((t) => t.name),
   });
 
-  // Build messages for LLM
-  const llmMessages = [
-    { role: "system" as const, content: systemPrompt },
+  // Build initial messages for LLM
+  const llmMessages: Array<{ role: "system" | "user" | "assistant" | "tool"; content: string; tool_call_id?: string }> = [
+    { role: "system", content: systemPrompt },
     ...recentMessages.map((m) => ({
       role: m.role as "user" | "assistant",
       content: m.content,
@@ -271,15 +307,109 @@ async function runOrchestrator(params: {
     };
   }
 
+  // ── Tool-call loop ──
+  const allToolCalls: ToolCallRecord[] = [];
+  const allEvidence: EvidenceItem[] = [];
+
   try {
-    const response = await provider.generate({
-      messages: llmMessages,
+    const currentMessages = [...llmMessages];
+
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      const response = await provider.generate({
+        messages: currentMessages,
+        temperature: 0.3,
+        tools: availableTools.length > 0 ? availableTools : undefined,
+      });
+
+      // If no tool calls, we have the final text response
+      if (!response.toolCalls || response.toolCalls.length === 0) {
+        return {
+          response: response.content || "I was unable to generate a response.",
+          evidence: allEvidence.length > 0 ? allEvidence : undefined,
+          toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
+          confidence: { level: allEvidence.length > 0 ? "high" : "medium" },
+          processingSteps: [
+            { id: "understand", label: "Understanding your question", status: "completed" },
+            { id: "datasets", label: "Checking available datasets", status: "completed" },
+            { id: "analyze", label: "Analyzing data", status: allToolCalls.length > 0 ? "completed" : "completed" },
+            { id: "validate", label: "Validating findings", status: "completed" },
+            { id: "respond", label: "Preparing response", status: "completed" },
+          ],
+        };
+      }
+
+      // Process tool calls
+      // Add the assistant message with tool calls to conversation
+      const assistantContent = response.content || "";
+      if (assistantContent) {
+        currentMessages.push({ role: "assistant", content: assistantContent });
+      }
+
+      // Execute each tool call
+      for (const toolCall of response.toolCalls) {
+        const startTime = new Date().toISOString();
+        let toolResult: ToolResult;
+
+        try {
+          const toolInput = JSON.parse(toolCall.function.arguments);
+          toolResult = await executeTool(toolCall.function.name as never, toolInput, {
+            companyId,
+            userId,
+            role,
+            supabase: params.supabase,
+          });
+        } catch (parseErr) {
+          toolResult = {
+            success: false,
+            error: {
+              code: "INVALID_ARGUMENTS",
+              message: `Failed to parse tool arguments: ${parseErr instanceof Error ? parseErr.message : "Unknown error"}`,
+            },
+          };
+        }
+
+        const endTime = new Date().toISOString();
+        const durationMs = new Date(endTime).getTime() - new Date(startTime).getTime();
+
+        // Record the tool call
+        allToolCalls.push({
+          toolName: toolCall.function.name as never,
+          input: JSON.parse(toolCall.function.arguments || "{}"),
+          output: toolResult,
+          startedAt: startTime,
+          completedAt: endTime,
+          durationMs,
+        });
+
+        // Collect evidence from tool results
+        if (toolResult.evidence) {
+          allEvidence.push(...toolResult.evidence);
+        }
+
+        // Add tool result to messages for the next LLM call
+        const resultContent = toolResult.success
+          ? JSON.stringify(toolResult.data)
+          : JSON.stringify({ error: toolResult.error });
+
+        currentMessages.push({
+          role: "tool",
+          content: resultContent,
+          tool_call_id: toolCall.id,
+        });
+      }
+    }
+
+    // If we hit max rounds, make one final call without tools to get text response
+    const finalResponse = await provider.generate({
+      messages: currentMessages,
       temperature: 0.3,
     });
 
     return {
-      response: response.content || "I was unable to generate a response.",
-      confidence: { level: "medium" },
+      response: finalResponse.content || "I completed the analysis but ran out of processing steps.",
+      evidence: allEvidence.length > 0 ? allEvidence : undefined,
+      toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
+      confidence: { level: allEvidence.length > 0 ? "high" : "medium" },
       processingSteps: [
         { id: "understand", label: "Understanding your question", status: "completed" },
         { id: "datasets", label: "Checking available datasets", status: "completed" },
@@ -293,6 +423,8 @@ async function runOrchestrator(params: {
     return {
       response: "I encountered an issue while processing your question. Please try again.",
       confidence: { level: "unknown" },
+      toolCalls: allToolCalls.length > 0 ? allToolCalls : undefined,
+      evidence: allEvidence.length > 0 ? allEvidence : undefined,
       processingSteps: [
         { id: "understand", label: "Understanding your question", status: "completed" },
         { id: "analyze", label: "Analyzing data", status: "error" },
@@ -307,7 +439,14 @@ async function checkLLMConfiguration(): Promise<{
   configured: boolean;
   provider: string;
 }> {
-  // Check server-side env vars via API
+  // Server-side: check env directly. (A relative fetch("/api/...") is not
+  // supported in the Node runtime and would always fail here.)
+  if (typeof window === "undefined") {
+    const { isProviderConfigured, getProviderType } = await import("@/services/llm");
+    return { configured: isProviderConfigured(), provider: getProviderType() };
+  }
+
+  // Client-side: ask the server for config status (no secrets exposed).
   try {
     const res = await fetch("/api/copilot/config");
     const data = await res.json();
@@ -378,7 +517,7 @@ ${params.availableTools.length > 0
 
 // ── Message Helpers ──
 
-function formatProviderNotConfiguredMessage(provider: string): string {
+function formatProviderNotConfiguredMessage(): string {
   return `## AI Configuration Required
 
 Quantara Intelligence needs an AI provider to be configured before real analysis can occur.
@@ -391,11 +530,12 @@ An API key for a supported LLM provider must be set in the server environment.
 - OpenAI (GPT-4, GPT-4o)
 - Anthropic (Claude)
 - Google (Gemini)
+- Ollama (local, free)
 
 ### Next steps
 
 1. Contact your system administrator
-2. Set the \`LLM_PROVIDER\` and \`LLM_API_KEY\` environment variables
+2. Set the LLM_PROVIDER and LLM_API_KEY environment variables
 3. Restart the application
 
 Once configured, Quantara will be able to analyze your business data and provide AI-powered insights.`;
